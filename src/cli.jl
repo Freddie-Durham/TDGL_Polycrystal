@@ -192,6 +192,26 @@ function parse_CL()
             help = "Boolean value determining whether to resume from the last saved state or start anew"
             arg_type = Bool
             default = false
+
+        "--precision"
+            help = "Floating point precision for the multigrid solver (fp64 or fp32)"
+            arg_type = String
+            default = "fp64"
+
+        "--cycle"
+            help = "Multigrid cycle type (v for V-cycle or w for W-cycle)"
+            arg_type = String
+            default = "v"
+
+        "--presmooth"
+            help = "Number of pre-smoothing iterations per multigrid level"
+            arg_type = Int64
+            default = 2
+
+        "--postsmooth"
+            help = "Number of post-smoothing iterations per multigrid level"
+            arg_type = Int64
+            default = 2
     end
     return parse_args(s, as_symbols=true)
 end

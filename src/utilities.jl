@@ -169,13 +169,6 @@ function load_state!(finder::Finder, state_group)
     if haskey(state_attrs, "Electric Field") && hasproperty(finder, :E_field)
         finder.E_field = HDF5.read_attribute(state_group, "Electric Field")
     end
-
-    # E computed from the change in A since the previous step (SUBSECTION = true in
-    # FindJc.jl) needs the previous A, which is the A just loaded. Only copied when
-    # needed, as a full state copy is large on the GPU.
-    if SUBSECTION && hasproperty(finder, :prev_state)
-        finder.prev_state = copy(s)
-    end
 end
 
 "iterate through header and save data to HDF5 file"

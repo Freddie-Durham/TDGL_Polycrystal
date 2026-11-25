@@ -7,7 +7,8 @@ function run_simulation(device, B, folder, init_time;
     pixels_per_xi, tstep, GL, levelcount, tol, conductivity, norm_resist, norm_mass, anisotropy,
     ramp_mode, Ecrit, Jramp, J_initial, holdtime, init_hold, grain_size, thickness,
     xmin, ymin, zmin, yperiodic, zperiodic, alphaN, betaN, init_alpha, init_beta, backend,
-    rng_seed, voronoi_seed, dims, save_states, save_frequency, resume_states, kwargs...)
+    rng_seed, voronoi_seed, dims, save_states, save_frequency, resume_states,
+    precision, cycle, presmooth, postsmooth, kwargs...)
 
     CUDA.device!(device)
 
@@ -40,12 +41,14 @@ function run_simulation(device, B, folder, init_time;
         finder, metadata, start_α, start_β, start_m⁻¹, start_σ = simulation_setup(
         pixels_per_xi, pattern, tstep, GL, conductivity, norm_resist, norm_mass, Ecrit, Jramp,
         holdtime, init_hold, xmin, ymin, yperiodic,alphaN, betaN, init_alpha, init_beta, FindType,
-        levelcount, tol, backend, rng_seed, J_initial, B, ramp_mode)
+        levelcount, tol, backend, rng_seed, J_initial, B, ramp_mode;
+        precision=precision, cycle=cycle, presmooth=presmooth, postsmooth=postsmooth)
     else
         finder, metadata, weights = simulation_setup_3D(
         pixels_per_xi, pattern, tstep, GL, conductivity, norm_resist, norm_mass, anisotropy, Ecrit, Jramp, 
         holdtime, init_hold, xmin, ymin, zmin, yperiodic, zperiodic, alphaN, betaN, init_alpha,
-        init_beta, FindType, levelcount, tol, backend, rng_seed, J_initial, B, ramp_mode)
+        init_beta, FindType, levelcount, tol, backend, rng_seed, J_initial, B, ramp_mode;
+        precision=precision, cycle=cycle, presmooth=presmooth, postsmooth=postsmooth)
     end
 
     if !file_exists

@@ -5,12 +5,21 @@
         2, 1, 8, 16, false, alphaN, betaN, 1.0, 1.0,
         JcFinder, 2, tol, "CPU", 1, 1e-4, 0.1, "EXP_INCREASE")
 
-    ef = TDGL_Polycrystal.E_field_avg(f_2d.solver, TDGL_Polycrystal.state(f_2d).a, 4)
-    @test ef isa Float64
-
     TDGL_Polycrystal.step!(f_2d)
+    @test f_2d.E_field isa Float64
     @test f_2d.curholdsteps == 0
     @test f_2d.mode == JcJHold()
+
+    # FP32 + W-cycle stepping
+    f_2d_fp32, _, _, _, _, _ = simulation_setup(
+        1, jj, 1.0, GL, init_σ, norm_res, norm_mass, 1e-3, 0.5,
+        2, 1, 8, 16, false, alphaN, betaN, 1.0, 1.0,
+        JcFinder, 2, tol, "CPU", 1, 1e-4, 0.1, "EXP_INCREASE";
+        precision=:fp32, cycle=:w, presmooth=3, postsmooth=1)
+    TDGL_Polycrystal.step!(f_2d_fp32)
+    @test f_2d_fp32.E_field isa Float64
+    @test f_2d_fp32.curholdsteps == 0
+    @test f_2d_fp32.mode == JcJHold()
 end
 
 @testset "Ramp Modes & find_jc Execution" begin

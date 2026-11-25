@@ -17,7 +17,8 @@ function run_simulation(B, folder, init_time;
     pixels_per_xi, tstep, GL, levelcount, tol, conductivity, norm_resist, norm_mass,
     ramp_mode, Ecrit, Jramp, J_initial, holdtime, init_hold, grain_size, thickness,
     alphaN, betaN, init_alpha, init_beta, backend,
-    rng_seed, save_states, save_frequency, resume_states, kwargs...)
+    rng_seed, save_states, save_frequency, resume_states,
+    precision, cycle, presmooth, postsmooth, kwargs...)
 
     b_int = convert(Int64, round(B))
     campaign = "$(b_int)_$(b_int)%B_step1"
@@ -51,7 +52,8 @@ function run_simulation(B, folder, init_time;
     finder, metadata, start_α, start_β, start_m⁻¹X, start_m⁻¹Y = simulation_setup(
     pixels_per_xi, pattern, tstep, GL, conductivity, norm_resist, norm_mass, Ecrit, Jramp,
     holdtime, init_hold, xmin, ymin, yperiodic,alphaN, betaN, init_alpha, init_beta, FindType,
-    levelcount, tol, backend, rng_seed, J_initial, B, ramp_mode)
+    levelcount, tol, backend, rng_seed, J_initial, B, ramp_mode;
+    precision=precision, cycle=cycle, presmooth=presmooth, postsmooth=postsmooth)
 
     if !file_exists
         h5open(filepath, "w") do fid

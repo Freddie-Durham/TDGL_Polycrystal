@@ -28,27 +28,28 @@ function jc_bcs!(finder::Finder,sys::System)
 end
 
 "Sets gauge function to fix discontinuity in vector potential due to applied magnetic field in full periodic BCs using fluxon number"
-function set_fluxons!(c, dc, B, mesh)
+function set_fluxons!(c, dc, B, mesh::RectMesh{N,R}) where {N,R}
     backend = MulTDGL_backend(c)
     # flux = fluxoncount * 2π
     # B field = flux / area
     # assume B field always in z direction for now
-    flux = B * mesh.extent[1] * mesh.h[1] * mesh.extent[2] * mesh.h[2]
+    two_pi = R(2) * R(π)
+    flux = R(B) * mesh.extent[1] * mesh.h[1] * mesh.extent[2] * mesh.h[2]
 
-    fluxoncount = round(flux / 2π)
+    fluxoncount = round(R, flux / two_pi)
     #println("Fluxoncount = $(Int(fluxoncount))")
     n = elemextent(mesh, (2,), 1) # number of y pointing edges in x direction
 
     if length(mesh.periodic) == 3 #for 3D periodic systems
         # apply to y pointing edges at top y boundary for all x, z (fixed in z direction, periodic in x direction)
         asarray(c, 2)[:, end, :] .= adapt(backend, 
-        [fluxoncount * (i - 1) * 2π / n for i in 1:n,
+        [fluxoncount * R(i - 1) * two_pi / R(n) for i in 1:n,
         _ in 1:elemextent(mesh, (2,), 3)])
-        asarray(dc, 1, 2)[:, end, :] .= fluxoncount * 2π / n
+        asarray(dc, 1, 2)[:, end, :] .= fluxoncount * two_pi / R(n)
 
     else # for 2D periodic systems
-        asarray(c, 2)[:, end] .= adapt(backend, [fluxoncount * (i - 1) * 2π / n for i in 1:n])
-        asarray(dc, 1, 2)[:, end] .= fluxoncount * 2π / n
+        asarray(c, 2)[:, end] .= adapt(backend, [fluxoncount * R(i - 1) * two_pi / R(n) for i in 1:n])
+        asarray(dc, 1, 2)[:, end] .= fluxoncount * two_pi / R(n)
     end
 end
 
@@ -119,39 +120,60 @@ function interpret_backend(bknd)
     end
 end
 
+"Convert string or symbol to solver precision symbol (:fp64 or :fp32)"
+function interpret_precision(prec::Union{AbstractString, Symbol})
+    p = Symbol(lowercase(string(prec)))
+    if p === :fp64 || p === :fp32
+        return p
+    else
+        throw(ArgumentError("Precision must be :fp64 or :fp32, got: $prec"))
+    end
+end
+
+"Convert string or symbol to multigrid cycle symbol (:v or :w)"
+function interpret_cycle(cyc::Union{AbstractString, Symbol})
+    c = Symbol(lowercase(string(cyc)))
+    if c === :v || c === :w
+        return c
+    else
+        throw(ArgumentError("Cycle must be :v or :w, got: $cyc"))
+    end
+end
+
 "Returns a rectilinear mesh for a 2D system, accounting for requirements of multigrid"
-function get_mesh(pixels, xdim, ydim, yperiodic)
+function get_mesh(::Type{R}, pixels, xdim, ydim, yperiodic) where {R<:AbstractFloat}
     extent = Int.((xdim, ydim) .* pixels)
     periodic = (true, yperiodic)
-    h = (1.0/pixels, 1.0/pixels) # grid step
+    h = (R(1) / R(pixels), R(1) / R(pixels)) # grid step
     return MulTDGL.RectMesh(extent, periodic, h)
 end
+get_mesh(pixels, xdim, ydim, yperiodic) = get_mesh(Float64, pixels, xdim, ydim, yperiodic)
 
 "Returns a rectilinear mesh for a 3D system, accounting for requirements of multigrid"
 function get_3D_mesh(type, pixels, xdim, ydim, zdim, yperiodic=true, zperiodic=true)
     extent = Int.((xdim, ydim, zdim) .* pixels)
     periodic = (true, yperiodic, zperiodic)
-    h = (type(1.0/pixels), type(1.0/pixels), type(1.0/pixels)) # grid step
+    h = (type(1) / type(pixels), type(1) / type(pixels), type(1) / type(pixels)) # grid step
     return MulTDGL.RectMesh(extent, periodic, h)
 end
 
 "Setup material using Crystal2D according to Carty(2008)"
-function get_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern, norm_resist, norm_mass, alphaN, betaN, m, backend)
+function get_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern, norm_resist, norm_mass, alphaN, betaN, m::RectMesh{N,R}, backend) where {N,R}
     #relative weights of nodes based on whether inside or outside grain boundaries
     weights = apply_pattern(pattern, pixels, elemextent(m, ()))
 
     #apply pattern to normalised values
-    start_α = map(w -> linear_interp(init_α, alphaN, w), weights)
-    start_β = map(w -> linear_interp(init_β, betaN, w), weights)
+    start_α = map(w -> R(linear_interp(init_α, alphaN, w)), weights)
+    start_β = map(w -> R(linear_interp(init_β, betaN, w)), weights)
 
     #need two lots of conductivity for x and y 
-    start_σX = map(w -> linear_interp(init_σ, 1/norm_resist, w), interp_edgesX(weights, m.periodic[1]))
-    start_σY = map(w -> linear_interp(init_σ, 1/norm_resist, w), interp_edgesY(weights, m.periodic[2]))
+    start_σX = map(w -> R(linear_interp(init_σ, 1/norm_resist, w)), interp_edgesX(weights, m.periodic[1]))
+    start_σY = map(w -> R(linear_interp(init_σ, 1/norm_resist, w)), interp_edgesY(weights, m.periodic[2]))
 
     #same goes for reciprocal mass
     inv_mass = 1/norm_mass
-    start_m⁻¹X = map(w -> linear_interp(init_m⁻¹, inv_mass, w), interp_edgesX(weights, m.periodic[1]))
-    start_m⁻¹Y = map(w -> linear_interp(init_m⁻¹, inv_mass, w), interp_edgesY(weights, m.periodic[2]))
+    start_m⁻¹X = map(w -> R(linear_interp(init_m⁻¹, inv_mass, w)), interp_edgesX(weights, m.periodic[1]))
+    start_m⁻¹Y = map(w -> R(linear_interp(init_m⁻¹, inv_mass, w)), interp_edgesY(weights, m.periodic[2]))
 
     α = RectPrimalForm0Data(m, adapt(backend, reshape(start_α, :)))
     β = RectPrimalForm0Data(m, adapt(backend, reshape(start_β, :)))
@@ -191,12 +213,15 @@ function get_3D_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern
 end
 
 "Set up parameters of simulation using CUDA"
-function simulation_setup(vortex_radius, pattern, tstep, GL, init_σ, norm_resist, norm_mass, Ecrit, Jramp, wait_time, init_hold_time, xdim, ydim, yperiodic, alphaN, betaN, init_alpha, init_beta, finder, levelcount, tol, bknd, rng_seed, J_init, B_init, args...)
+function simulation_setup(vortex_radius, pattern, tstep, GL, init_σ, norm_resist, norm_mass, Ecrit, Jramp, wait_time, init_hold_time, xdim, ydim, yperiodic, alphaN, betaN, init_alpha, init_beta, finder, levelcount, tol, bknd, rng_seed, J_init, B_init, args...;
+    storage_type = Float64, precision = :fp64, cycle = :v, presmooth = 2, postsmooth = 2, coarsesmooth = 4)
     backend = interpret_backend(bknd)
+    prec = interpret_precision(precision)
+    cyc = interpret_cycle(cycle)
 
     #get parameters + material, setup the SC system. Create initial state of system and initialise solver. Return solver along with BCs
-    params = get_params(tstep, GL)
-    mesh = get_mesh(vortex_radius, xdim, ydim, yperiodic)
+    params = get_params(storage_type(tstep), storage_type(GL))
+    mesh = get_mesh(storage_type, vortex_radius, xdim, ydim, yperiodic)
 
     # number of elements of given degree
     n0 = elemcount(mesh, Val(0)) # number of vertices
@@ -211,13 +236,15 @@ function simulation_setup(vortex_radius, pattern, tstep, GL, init_σ, norm_resis
     state = get_state(n0, n1, mesh, backend, rng_seed)
 
     # create simulation
-    s = MulTDGL.ImplicitLondonMultigridSolver(system, state, tol, levelcount)
+    s = MulTDGL.ImplicitLondonMultigridSolver(system, state, storage_type(tol), levelcount;
+        precision=prec, cycle=cyc, presmooth=Int(presmooth), postsmooth=Int(postsmooth), coarsesmooth=Int(coarsesmooth))
 
     f_jc = finder(s, Ecrit, init_hold_time, wait_time, J_init, Jramp, B_init, args...)
 
     metadata = Dict("Timestep" => tstep, "κ" => GL, "xMesh" => mesh.extent[1],
     "yMesh" => mesh.extent[2], "Vortex radius (pixels)" => vortex_radius, "xPeriodic" => string(mesh.periodic[1]),
     "yPeriodic" => string(mesh.periodic[2]), "Tolerance" => tol, "Multigrid steps" => levelcount,
+    "Precision" => string(prec), "Cycle" => string(cyc), "Presmooth" => Int(presmooth), "Postsmooth" => Int(postsmooth),
     "α_s" => init_alpha, "β_s" => init_beta, "Effective electron mass" => norm_mass, "Normal resistivity" => norm_resist,
     "α_n" => alphaN, "β_n" => betaN, "Initial hold time" => init_hold_time, "Wait to stabilise" => wait_time,
     "J ramp" => Jramp, "E criterion" => Ecrit, "Date" => string(now()), "Backend" => bknd,
@@ -231,9 +258,11 @@ end
 
 "Set up parameters of simulation using CUDA"
 function simulation_setup_3D(vortex_radius, pattern, tstep, GL, init_σ, norm_resist, norm_mass, anisotropy, Ecrit, Jramp, wait_time, init_hold_time, xdim, ydim, zdim, yperiodic, zperiodic, alphaN, betaN, init_alpha, init_beta, finder, levelcount, tol, bknd, rng_seed, J_init, B_init, args...;
-    storage_type = Float64)
+    storage_type = Float64, precision = :fp64, cycle = :v, presmooth = 2, postsmooth = 2, coarsesmooth = 4)
 
     backend = interpret_backend(bknd)
+    prec = interpret_precision(precision)
+    cyc = interpret_cycle(cycle)
     params = get_params(storage_type(tstep), storage_type(GL))
     mesh = get_3D_mesh(storage_type, vortex_radius, xdim, ydim, zdim, yperiodic, zperiodic)
 
@@ -250,12 +279,14 @@ function simulation_setup_3D(vortex_radius, pattern, tstep, GL, init_σ, norm_re
     system = jc_system(n1, n2, mesh, params, material, backend, B_init)
     state = get_state(n0, n1, mesh, backend, rng_seed)
 
-    s = MulTDGL.ImplicitLondonMultigridSolver(system, state, storage_type(tol), levelcount)
+    s = MulTDGL.ImplicitLondonMultigridSolver(system, state, storage_type(tol), levelcount;
+        precision=prec, cycle=cyc, presmooth=Int(presmooth), postsmooth=Int(postsmooth), coarsesmooth=Int(coarsesmooth))
     f_jc = finder(s, Ecrit, init_hold_time, wait_time, J_init, Jramp, B_init, args...)
 
     metadata = Dict("Timestep" => tstep, "κ" => GL, "xMesh" => mesh.extent[1],
     "yMesh" => mesh.extent[2], "zMesh" => mesh.extent[3], "Vortex radius (pixels)" => vortex_radius, 
     "Periodic" => string(mesh.periodic), "Tolerance" => tol, "Multigrid steps" => levelcount,
+    "Precision" => string(prec), "Cycle" => string(cyc), "Presmooth" => Int(presmooth), "Postsmooth" => Int(postsmooth),
     "α_s" => init_alpha, "β_s" => init_beta, "α_n" => alphaN, "β_n" => betaN,
     "GB Effective Mass" => norm_mass, "GB Resistivity" => norm_resist, "SC Effective Mass" => 1.0/init_m⁻¹, "SC Resistivity" => 1.0/init_σ,
     "Anisotropy" => anisotropy, "Initial hold time" => init_hold_time, "Wait to stabilise" => wait_time,
@@ -269,20 +300,29 @@ function simulation_setup_3D(vortex_radius, pattern, tstep, GL, init_σ, norm_re
 end
 
 "set the B field of the system in the solver and reset the solver state"
-function new_solver(solver::ImplicitLondonMultigridSolver{N,R,VR,VC}, B_field, tol, levelcount, backend, rng) where {N,R,VR,VC}
+function new_solver(solver::ImplicitLondonMultigridSolver, B_field, tol, levelcount, backend, rng;
+    precision = isnothing(solver.fp64) ? :fp64 : :fp32,
+    cycle = solver.cycle_repeats == 2 ? :w : :v,
+    presmooth = solver.presmooth,
+    postsmooth = solver.postsmooth,
+    coarsesmooth = solver.coarsesmooth)
+    prec = interpret_precision(precision)
+    cyc = interpret_cycle(cycle)
     old_sys = MulTDGL.system(solver)
     mesh = old_sys.m
+    R = typeof(old_sys.p.k)
     n0 = elemcount(mesh, Val(0)) # number of vertices
     n1 = elemcount(mesh, Val(1)) # number of edges
     n2 = elemcount(mesh, Val(2)) # number of faces
     state = get_state(n0, n1, mesh, backend, rng)
-    system = jc_system(n1, n2, mesh, old_sys.p, old_sys.mat,backend, B_field)
-    return MulTDGL.ImplicitLondonMultigridSolver(system, state, R(tol), levelcount)
+    system = jc_system(n1, n2, mesh, old_sys.p, old_sys.mat, backend, B_field)
+    return MulTDGL.ImplicitLondonMultigridSolver(system, state, R(tol), levelcount;
+        precision=prec, cycle=cyc, presmooth=Int(presmooth), postsmooth=Int(postsmooth), coarsesmooth=Int(coarsesmooth))
 end
 
 "Create a new finder for a new B field and applied current density"
-function new_finder(F::Finder, findtype, Ecrit, wait_time, init_hold_time, Jramp, J_init, B_field, tol, levelcount, backend, rng, args...)
-    s = new_solver(F.solver, B_field, tol, levelcount, interpret_backend(backend), rng)
+function new_finder(F::Finder, findtype, Ecrit, wait_time, init_hold_time, Jramp, J_init, B_field, tol, levelcount, backend, rng, args...; kwargs...)
+    s = new_solver(F.solver, B_field, tol, levelcount, interpret_backend(backend), rng; kwargs...)
     return findtype(s, Ecrit, init_hold_time, wait_time, J_init, Jramp, B_field, args...)
 end
 

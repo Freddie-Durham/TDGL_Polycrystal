@@ -7,6 +7,16 @@
     @test TDGL_Polycrystal.interpret_backend("CPU") isa CPU
     @test TDGL_Polycrystal.interpret_backend("cuda") isa CUDABackend
     @test_throws ErrorException TDGL_Polycrystal.interpret_backend("UNKNOWN_BACKEND")
+
+    @test TDGL_Polycrystal.interpret_precision("fp64") === :fp64
+    @test TDGL_Polycrystal.interpret_precision("FP32") === :fp32
+    @test TDGL_Polycrystal.interpret_precision(:fp32) === :fp32
+    @test_throws ArgumentError TDGL_Polycrystal.interpret_precision("fp16")
+
+    @test TDGL_Polycrystal.interpret_cycle("v") === :v
+    @test TDGL_Polycrystal.interpret_cycle("W") === :w
+    @test TDGL_Polycrystal.interpret_cycle(:w) === :w
+    @test_throws ArgumentError TDGL_Polycrystal.interpret_cycle("f")
 end
 
 @testset "Mesh & State (2D & 3D)" begin
@@ -115,4 +125,67 @@ end
     @test f_new.B_field ≈ 0.2
     apply_B_field!(f_new, 0.4)
     @test f_new.B_field ≈ 0.4
+
+    # 2D FP32 + W-cycle + custom smoothing counts
+    f_2d_fp32, meta_2d_fp32, _, _, _, _ = simulation_setup(
+        1, vor2d, tstep, GL, init_σ, norm_res, norm_mass, Ecrit, Jramp,
+        wait_time, init_hold_time, 16, 16, true, alphaN, betaN, 1.0, 1.0,
+        JcFinder, 2, tol, "CPU", 1, 1e-4, B_app, "EXP_INCREASE";
+        precision="fp32", cycle="w", presmooth=3, postsmooth=1)
+    @test f_2d_fp32 isa JcFinder
+    @test !isnothing(f_2d_fp32.solver.fp64)
+    @test eltype(data(f_2d_fp32.solver.state_u[1].a)) == Float32
+    @test eltype(data(f_2d_fp32.solver.state_u[1].ψ)) == ComplexF32
+    @test eltype(data(f_2d_fp32.solver.sys[1].mat.α)) == Float32
+    @test f_2d_fp32.solver.tol isa Float32
+    @test f_2d_fp32.solver.cycle_repeats == 2
+    @test f_2d_fp32.solver.presmooth == 3
+    @test f_2d_fp32.solver.postsmooth == 1
+    @test meta_2d_fp32["Precision"] == "fp32"
+    @test meta_2d_fp32["Cycle"] == "w"
+    @test meta_2d_fp32["Presmooth"] == 3
+    @test meta_2d_fp32["Postsmooth"] == 1
+
+    # new_finder preserves precision, cycle, presmooth, postsmooth
+    f_2d_fp32_new = TDGL_Polycrystal.new_finder(f_2d_fp32, JcFinder, Ecrit, wait_time, init_hold_time,
+                                                Jramp, 1e-4, 0.2, tol, 2, "CPU", 2, "EXP_INCREASE")
+    @test !isnothing(f_2d_fp32_new.solver.fp64)
+    @test eltype(data(f_2d_fp32_new.solver.state_u[1].a)) == Float32
+    @test f_2d_fp32_new.solver.cycle_repeats == 2
+    @test f_2d_fp32_new.solver.presmooth == 3
+    @test f_2d_fp32_new.solver.postsmooth == 1
+
+    # 3D FP32 + W-cycle + custom smoothing counts
+    f_3d_fp32, meta_3d_fp32, _ = redirect_stdout(devnull) do
+        simulation_setup_3D(
+            1, vor3d, tstep, GL, init_σ, norm_res, norm_mass, 1.0, Ecrit, Jramp,
+            wait_time, init_hold_time, 16, 16, 16, true, true, alphaN, betaN, 1.0, 1.0,
+            JcFinder, 2, tol, "CPU", 1, 1e-4, B_app, "EXP_INCREASE";
+            precision="fp32", cycle="w", presmooth=1, postsmooth=3)
+    end
+    @test !isnothing(f_3d_fp32.solver.fp64)
+    @test eltype(data(f_3d_fp32.solver.state_u[1].a)) == Float32
+    @test eltype(data(f_3d_fp32.solver.state_u[1].ψ)) == ComplexF32
+    @test f_3d_fp32.solver.cycle_repeats == 2
+    @test f_3d_fp32.solver.presmooth == 1
+    @test f_3d_fp32.solver.postsmooth == 3
+    @test meta_3d_fp32["Precision"] == "fp32"
+    @test meta_3d_fp32["Cycle"] == "w"
+    @test meta_3d_fp32["Presmooth"] == 1
+    @test meta_3d_fp32["Postsmooth"] == 3
+
+    # Pure Float32 storage_type produces no accidental Float64 fields
+    f_2d_s32, _, _, _, _, _ = simulation_setup(
+        1, jj, tstep, GL, init_σ, norm_res, norm_mass, Ecrit, Jramp,
+        wait_time, init_hold_time, 8, 16, false, alphaN, betaN, 1.0, 1.0,
+        JcFinder, 2, tol, "CPU", 1, 1e-4, B_app, "RAMP_B";
+        storage_type=Float32)
+    @test typeof(TDGL_Polycrystal.system(f_2d_s32).p.k) == Float32
+    @test eltype(data(TDGL_Polycrystal.state(f_2d_s32).a)) == Float32
+    @test eltype(data(TDGL_Polycrystal.state(f_2d_s32).ψ)) == ComplexF32
+    @test eltype(data(TDGL_Polycrystal.system(f_2d_s32).mat.α)) == Float32
+    @test eltype(data(f_2d_s32.δda_rhs)) == Float32
+    @test typeof(f_2d_s32.j) == Float32
+    @test typeof(f_2d_s32.B_field) == Float32
+    @test typeof(f_2d_s32.ramp_method.mode.B_final) == Float32
 end
