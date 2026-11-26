@@ -77,12 +77,28 @@ end
         HDF5.h5open(chk_file, "r") do fid
             TDGL_Polycrystal.load_state!(f_restored, fid["save_state"])
         end
+        @test data(TDGL_Polycrystal.state(f_restored).ψ) == data(TDGL_Polycrystal.state(f_io).ψ)
+        @test data(TDGL_Polycrystal.state(f_restored).a) == data(TDGL_Polycrystal.state(f_io).a)
+        @test data(TDGL_Polycrystal.state(f_restored).φ) == data(TDGL_Polycrystal.state(f_io).φ)
         @test f_restored.j ≈ 5e-4
         @test f_restored.B_field ≈ 0.25
         @test f_restored.mode == JcJHold()
         @test f_restored.curholdsteps == 7
         @test f_restored.esum ≈ 1.5e-5
         @test f_restored.E_field ≈ 2.5e-6
+
+        # Restore Float64 checkpoint into Float32 storage_type finder (eltype conversion)
+        f_s32, _, _, _, _, _ = simulation_setup(
+            1, jj, 1.0, GL, init_σ, norm_res, norm_mass, Ecrit, Jramp,
+            2, 1, 8, 16, false, alphaN, betaN, 1.0, 1.0,
+            JcFinder, 2, tol, "CPU", 2, 1e-4, 0.25, "RAMP_B";
+            storage_type=Float32)
+        HDF5.h5open(chk_file, "r") do fid
+            TDGL_Polycrystal.load_state!(f_s32, fid["save_state"])
+        end
+        @test data(TDGL_Polycrystal.state(f_s32).ψ) ≈ ComplexF32.(data(TDGL_Polycrystal.state(f_io).ψ))
+        @test data(TDGL_Polycrystal.state(f_s32).a) ≈ Float32.(data(TDGL_Polycrystal.state(f_io).a))
+        @test data(TDGL_Polycrystal.state(f_s32).φ) ≈ Float32.(data(TDGL_Polycrystal.state(f_io).φ))
 
         # Unknown mode warning and missing dataset error in load_state!
         HDF5.h5open(chk_file, "r+") do fid

@@ -212,6 +212,21 @@ function get_3D_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern
     return MulTDGL.Material(α, β, m⁻¹, σ), weights
 end
 
+"Free temporary input state GPU buffers that were copied (not aliased) by the solver"
+function _free_unaliased_state!(state::MulTDGL.State, solver::ImplicitLondonMultigridSolver)
+    kept_state = MulTDGL.state(solver)
+    kept = (
+        data(solver.state_u[1].ψ), data(solver.state_u[1].a), data(solver.state_u[1].φ),
+        data(solver.state_v[1].ψ), data(solver.state_v[1].a), data(solver.state_v[1].φ),
+        data(kept_state.ψ), data(kept_state.a), data(kept_state.φ),
+    )
+    for arr in (data(state.ψ), data(state.a), data(state.φ))
+        if arr isa CuArray && !any(k -> k === arr, kept)
+            CUDA.unsafe_free!(arr)
+        end
+    end
+end
+
 "Set up parameters of simulation using CUDA"
 function simulation_setup(vortex_radius, pattern, tstep, GL, init_σ, norm_resist, norm_mass, Ecrit, Jramp, wait_time, init_hold_time, xdim, ydim, yperiodic, alphaN, betaN, init_alpha, init_beta, finder, levelcount, tol, bknd, rng_seed, J_init, B_init, args...;
     storage_type = Float64, precision = :fp64, cycle = :v, presmooth = 2, postsmooth = 2, coarsesmooth = 4)
@@ -238,6 +253,7 @@ function simulation_setup(vortex_radius, pattern, tstep, GL, init_σ, norm_resis
     # create simulation
     s = MulTDGL.ImplicitLondonMultigridSolver(system, state, storage_type(tol), levelcount;
         precision=prec, cycle=cyc, presmooth=Int(presmooth), postsmooth=Int(postsmooth), coarsesmooth=Int(coarsesmooth))
+    _free_unaliased_state!(state, s)
 
     f_jc = finder(s, Ecrit, init_hold_time, wait_time, J_init, Jramp, B_init, args...)
 
@@ -281,6 +297,7 @@ function simulation_setup_3D(vortex_radius, pattern, tstep, GL, init_σ, norm_re
 
     s = MulTDGL.ImplicitLondonMultigridSolver(system, state, storage_type(tol), levelcount;
         precision=prec, cycle=cyc, presmooth=Int(presmooth), postsmooth=Int(postsmooth), coarsesmooth=Int(coarsesmooth))
+    _free_unaliased_state!(state, s)
     f_jc = finder(s, Ecrit, init_hold_time, wait_time, J_init, Jramp, B_init, args...)
 
     metadata = Dict("Timestep" => tstep, "κ" => GL, "xMesh" => mesh.extent[1],
@@ -316,8 +333,10 @@ function new_solver(solver::ImplicitLondonMultigridSolver, B_field, tol, levelco
     n2 = elemcount(mesh, Val(2)) # number of faces
     state = get_state(n0, n1, mesh, backend, rng)
     system = jc_system(n1, n2, mesh, old_sys.p, old_sys.mat, backend, B_field)
-    return MulTDGL.ImplicitLondonMultigridSolver(system, state, R(tol), levelcount;
+    s = MulTDGL.ImplicitLondonMultigridSolver(system, state, R(tol), levelcount;
         precision=prec, cycle=cyc, presmooth=Int(presmooth), postsmooth=Int(postsmooth), coarsesmooth=Int(coarsesmooth))
+    _free_unaliased_state!(state, s)
+    return s
 end
 
 "Create a new finder for a new B field and applied current density"

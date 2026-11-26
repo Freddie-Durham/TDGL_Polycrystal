@@ -78,9 +78,6 @@ function run_simulation(device, B, folder, init_time;
 
     @info "Starting simulation with magnetic field $B" device=CUDA.device()
 
-    finder = TDGL_Polycrystal.new_finder(finder, FindType, Ecrit, holdtime, init_hold,
-             Jramp, J_initial, B, tol, levelcount, backend, rng_seed, ramp_mode)
-
     if resume_states && checkpoint_exists
         h5open(checkpoint_file, "r") do fid
             state_group = fid["save_state"]
@@ -92,6 +89,11 @@ function run_simulation(device, B, folder, init_time;
                 error("Checkpoint file empty for magnetic field $(B)")
             end
         end
+    end
+
+    if uppercase(backend) == "CUDA"
+        GC.gc()
+        CUDA.reclaim()
     end
 
     header = ["Current", "Electric Field", "Magnetic Field"]

@@ -125,13 +125,13 @@ const RESTORABLE_MODES = Dict(string(m) => m for m in (JcInitHold(), JcJHold(), 
 "loads raw data from HDF5 file into the state of the finder"
 function load_state!(finder::Finder, state_group)
     s = state(finder)
-    backend = MulTDGL_backend(s.ψ)
     for lbl in ["ψ", "a", "φ"]
         if haskey(state_group, lbl)
-            target = getproperty(s, Symbol(lbl))
+            target_data = data(getproperty(s, Symbol(lbl)))
             data_array = read(state_group[lbl])
-
-            data(target) .= adapt(backend, data_array)
+            T = eltype(target_data)
+            src = eltype(data_array) === T ? data_array : convert(Array{T}, data_array)
+            copyto!(target_data, src)
         else
             error("State group does not contain $lbl")
         end
