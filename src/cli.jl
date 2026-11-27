@@ -174,7 +174,7 @@ function parse_CL()
             default = 0.0001
 
         "--ramp_mode"
-            help = "Mode of operation for finding Jc (EXP_INCREASE, EXP_DECREASE, LIN_INCREASE, RAMP_B, COARSE_TO_FINE)"
+            help = "Mode of operation for finding Jc (default is exponential current ramp)"
             arg_type = String
             default = "EXP_INCREASE"
         

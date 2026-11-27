@@ -9,118 +9,7 @@ struct Ramp_B{R} <: RampMode
     B_ramp::R
 end
 
-"Host-memory snapshot of the TDGL state (ψ, a, φ) used for rollback without consuming GPU VRAM"
-mutable struct StateSnapshot{R<:AbstractFloat}
-    ψ::Vector{Complex{R}}
-    a::Vector{R}
-    φ::Vector{R}
-    valid::Bool
-end
-
-StateSnapshot{R}() where {R<:AbstractFloat} = StateSnapshot{R}(Complex{R}[], R[], R[], false)
-
-function snapshot_state!(snap::StateSnapshot{R}, finder::Finder) where {R}
-    s = state(finder)
-    ψ_src = data(s.ψ)
-    a_src = data(s.a)
-    φ_src = data(s.φ)
-    length(snap.ψ) == length(ψ_src) || resize!(snap.ψ, length(ψ_src))
-    length(snap.a) == length(a_src) || resize!(snap.a, length(a_src))
-    length(snap.φ) == length(φ_src) || resize!(snap.φ, length(φ_src))
-    copyto!(snap.ψ, ψ_src)
-    copyto!(snap.a, a_src)
-    copyto!(snap.φ, φ_src)
-    snap.valid = true
-    return nothing
-end
-
-function restore_state!(finder::Finder, snap::StateSnapshot)
-    s = state(finder)
-    copyto!(data(s.ψ), snap.ψ)
-    copyto!(data(s.a), snap.a)
-    copyto!(data(s.φ), snap.φ)
-    MulTDGL.reconfigure!(system(finder), s)
-    return nothing
-end
-
-function clear_snapshot!(snap::StateSnapshot{R}) where {R}
-    snap.ψ = Complex{R}[]
-    snap.a = R[]
-    snap.φ = R[]
-    snap.valid = false
-    return nothing
-end
-
-"Multi-stage coarse-to-fine exponential current ramp with host-memory state rollback"
-mutable struct Coarse_To_Fine{R<:AbstractFloat} <: RampMode
-    coarse_relsteps::Vector{R}
-    coarse_hold_fracs::Vector{R}
-    stage::Int
-    last_good_j::R
-    snapshot::StateSnapshot{R}
-end
-
-function Coarse_To_Fine(jrelstep::R, jinit::R) where {R<:AbstractFloat}
-    if jrelstep < R(0.25)
-        # Geometric midpoint factor between 2x coarse doubling and (1 + jrelstep) fine stepping
-        mid_rel = R(exp(sqrt(log(2.0) * log(1.0 + Float64(jrelstep)))) - 1.0)
-        coarse_relsteps = R[R(1.0), mid_rel]
-        coarse_hold_fracs = R[R(0.05), R(0.10)]
-    elseif jrelstep < R(0.5)
-        coarse_relsteps = R[R(1.0)]
-        coarse_hold_fracs = R[R(0.10)]
-    else
-        coarse_relsteps = R[]
-        coarse_hold_fracs = R[]
-    end
-    return Coarse_To_Fine{R}(coarse_relsteps, coarse_hold_fracs, 1, jinit, StateSnapshot{R}())
-end
-
-# Hooks for ramp-mode-specific checkpointing (no-op for stateless RampModes)
-save_mode_state!(::RampMode, state_group) = nothing
-load_mode_state!(::RampMode, state_group) = nothing
-
-function save_mode_state!(mode::Coarse_To_Fine, state_group)
-    for (key, val) in (("Ramp stage", mode.stage), ("Rollback current", mode.last_good_j))
-        haskey(HDF5.attributes(state_group), key) && delete!(attrs(state_group), key)
-        HDF5.attributes(state_group)[key] = val
-    end
-    if haskey(state_group, "rollback")
-        delete_object(state_group, "rollback")
-    end
-    if mode.snapshot.valid
-        rb = create_group(state_group, "rollback")
-        rb["ψ"] = mode.snapshot.ψ
-        rb["a"] = mode.snapshot.a
-        rb["φ"] = mode.snapshot.φ
-    end
-    return nothing
-end
-
-function load_mode_state!(mode::Coarse_To_Fine{R}, state_group) where {R}
-    state_attrs = HDF5.attributes(state_group)
-    if haskey(state_attrs, "Ramp stage")
-        mode.stage = Int(HDF5.read_attribute(state_group, "Ramp stage"))
-    end
-    if haskey(state_attrs, "Rollback current")
-        mode.last_good_j = R(HDF5.read_attribute(state_group, "Rollback current"))
-    end
-    if haskey(state_group, "rollback")
-        rb = state_group["rollback"]
-        ψ_arr = read(rb["ψ"])
-        a_arr = read(rb["a"])
-        φ_arr = read(rb["φ"])
-        mode.snapshot.ψ = eltype(ψ_arr) === Complex{R} ? ψ_arr : convert(Vector{Complex{R}}, ψ_arr)
-        mode.snapshot.a = eltype(a_arr) === R ? a_arr : convert(Vector{R}, a_arr)
-        mode.snapshot.φ = eltype(φ_arr) === R ? φ_arr : convert(Vector{R}, φ_arr)
-        mode.snapshot.valid = true
-    else
-        clear_snapshot!(mode.snapshot)
-    end
-    return nothing
-end
-
-function decode_method(method::String, B::R, jrelstep::R=R(0.025), jinit::R=R(1e-5)) where {R}
+function decode_method(method::String, B::R) where {R}
     if uppercase(method) == "EXP_INCREASE"
         return Exp_Increase()
     elseif uppercase(method) == "EXP_DECREASE"
@@ -129,8 +18,6 @@ function decode_method(method::String, B::R, jrelstep::R=R(0.025), jinit::R=R(1e
         return Linear_Increase()
     elseif uppercase(method) == "RAMP_B"
         return Ramp_B(B, R(1e-3))
-    elseif uppercase(method) == "COARSE_TO_FINE"
-        return Coarse_To_Fine(jrelstep, jinit)
     else
         error("Unknown ramp method: $method")
     end
@@ -171,7 +58,7 @@ function JcFinder(solver::ImplicitLondonMultigridSolver, ecrit, initholdtime, jh
     δda_rhs = MulTDGL.similar(st.a)
     data(δda_rhs) .= zero(R)
 
-    decoded_method = decode_method(method, R(b_field), R(jrelstep), R(jinit))
+    decoded_method = decode_method(method, R(b_field))
     ramp_method = Ramp_Method(R(jinit), R(jrelstep), R(ecrit), initholdtime, jholdtime, decoded_method)
 
     B_field = decoded_method isa Ramp_B ? zero(R) : R(b_field)
@@ -214,46 +101,6 @@ function next_step!(finder, ramp::Ramp_Method{Exp_Increase, R}, parameters) wher
     elseif finder.curholdsteps >= ramp.J_Hold_Time / parameters.k
         finder.curholdsteps = 0
         finder.mode = JcDone()
-    end
-end
-
-function next_step!(finder, ramp::Ramp_Method{Coarse_To_Fine{R}, R}, parameters) where {R}
-    cmode = ramp.mode
-    n_coarse = length(cmode.coarse_relsteps)
-
-    if cmode.stage <= n_coarse
-        relstep = cmode.coarse_relsteps[cmode.stage]
-        stage_hold_steps = max(1, round(Int, ramp.J_Hold_Time * cmode.coarse_hold_fracs[cmode.stage] / parameters.k))
-
-        if finder.E_field < ramp.E_crit
-            snapshot_state!(cmode.snapshot, finder)
-            cmode.last_good_j = finder.j
-            finder.curholdsteps = 0
-            finder.j *= R(1 + relstep)
-        elseif finder.curholdsteps >= stage_hold_steps
-            cmode.stage += 1
-            if cmode.snapshot.valid
-                restore_state!(finder, cmode.snapshot)
-                next_relstep = cmode.stage <= n_coarse ? cmode.coarse_relsteps[cmode.stage] : ramp.J_relstep
-                if cmode.stage > n_coarse
-                    clear_snapshot!(cmode.snapshot)
-                end
-                finder.j = cmode.last_good_j * R(1 + next_relstep)
-                finder.curholdsteps = 0
-            elseif cmode.stage > n_coarse
-                # Never pinned even at J_init: keep curholdsteps running at J_init into final stage
-                clear_snapshot!(cmode.snapshot)
-            end
-        end
-    else
-        # Final fine stage: identical verification criterion to Exp_Increase
-        if finder.E_field < ramp.E_crit
-            finder.curholdsteps = 0
-            finder.j *= R(1 + ramp.J_relstep)
-        elseif finder.curholdsteps >= ramp.J_Hold_Time / parameters.k
-            finder.curholdsteps = 0
-            finder.mode = JcDone()
-        end
     end
 end
 
