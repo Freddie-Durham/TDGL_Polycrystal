@@ -27,6 +27,8 @@ end
     @test TDGL_Polycrystal.decode_method("EXP_DECREASE", 0.5) isa TDGL_Polycrystal.Exp_Decrease
     @test TDGL_Polycrystal.decode_method("LIN_INCREASE", 0.5) isa TDGL_Polycrystal.Linear_Increase
     @test TDGL_Polycrystal.decode_method("RAMP_B", 0.5) isa TDGL_Polycrystal.Ramp_B
+    @test TDGL_Polycrystal.decode_method("COARSE_TO_FINE", 0.5) isa TDGL_Polycrystal.Coarse_To_Fine{Float64}
+    @test TDGL_Polycrystal.decode_method("COARSE_TO_FINE", Float32(0.5), Float32(0.025), Float32(1e-5)) isa TDGL_Polycrystal.Coarse_To_Fine{Float32}
     @test_throws ErrorException TDGL_Polycrystal.decode_method("INVALID", 0.5)
 
     jj = TDGL_Polycrystal.JosephsonJunction(2.0, 6)
@@ -91,7 +93,89 @@ end
     TDGL_Polycrystal.next_step!(f_rb, f_rb.ramp_method, TDGL_Polycrystal.system(f_rb).p)
     @test f_rb.mode == JcDone()
 
-    # 5. Full find_jc run with checkpointing & verbose output
+    # 5. Coarse_To_Fine: stage transitions, host-RAM state rollback, snapshot cleanup, and J_init >= Jc edge case
+    f_c2f = TDGL_Polycrystal.new_finder(f_base, JcFinder, 10.0, 20, 1, 0.025, 1e-3, 0.1, tol, 2, "CPU", 1, "COARSE_TO_FINE")
+    cmode = f_c2f.ramp_method.mode
+    @test cmode isa TDGL_Polycrystal.Coarse_To_Fine{Float64}
+    @test length(cmode.coarse_relsteps) == 2
+    @test cmode.coarse_relsteps[1] == 1.0
+    @test cmode.coarse_relsteps[2] ≈ exp(sqrt(log(2.0) * log(1.025))) - 1.0
+    @test cmode.stage == 1
+    @test !cmode.snapshot.valid
+
+    # Stage 1 pin: snapshots current state to host Vector and doubles J
+    f_c2f.mode = JcJHold()
+    st_c2f = TDGL_Polycrystal.state(f_c2f)
+    data(st_c2f.ψ) .= ComplexF64(0.5, 0.25)
+    data(st_c2f.a) .= 0.125
+    data(st_c2f.φ) .= 0.0625
+    f_c2f.E_field = 0.0
+    TDGL_Polycrystal.next_step!(f_c2f, f_c2f.ramp_method, TDGL_Polycrystal.system(f_c2f).p)
+    @test cmode.snapshot.valid
+    @test cmode.snapshot.ψ isa Vector{ComplexF64}
+    @test cmode.last_good_j ≈ 1e-3
+    @test f_c2f.j ≈ 2e-3
+    @test f_c2f.curholdsteps == 0
+
+    # Mutate solver state to simulate coarse excursion above Jc, then trip Stage 1 (hold = 20*0.05/1.0 = 1)
+    data(st_c2f.ψ) .= ComplexF64(-0.9, 0.1)
+    data(st_c2f.a) .= 5.0
+    data(st_c2f.φ) .= 3.0
+    f_c2f.E_field = 20.0
+    f_c2f.curholdsteps = 1
+    TDGL_Polycrystal.next_step!(f_c2f, f_c2f.ramp_method, TDGL_Polycrystal.system(f_c2f).p)
+    @test cmode.stage == 2
+    @test cmode.snapshot.valid
+    @test all(==(ComplexF64(0.5, 0.25)), data(st_c2f.ψ))
+    @test all(==(0.125), data(st_c2f.a))
+    @test all(==(0.0625), data(st_c2f.φ))
+    @test f_c2f.j ≈ 1e-3 * (1.0 + cmode.coarse_relsteps[2])
+    @test f_c2f.curholdsteps == 0
+
+    # Stage 2 trip (hold = 20*0.10/1.0 = 2): rolls back, frees snapshot, enters final stage
+    data(st_c2f.a) .= 7.0
+    f_c2f.E_field = 20.0
+    f_c2f.curholdsteps = 2
+    TDGL_Polycrystal.next_step!(f_c2f, f_c2f.ramp_method, TDGL_Polycrystal.system(f_c2f).p)
+    @test cmode.stage == 3
+    @test !cmode.snapshot.valid
+    @test isempty(cmode.snapshot.ψ) && isempty(cmode.snapshot.a) && isempty(cmode.snapshot.φ)
+    @test all(==(0.125), data(st_c2f.a))
+    @test f_c2f.j ≈ 1e-3 * 1.025
+    @test f_c2f.curholdsteps == 0
+
+    # Final stage behaves identically to Exp_Increase
+    f_c2f.E_field = 0.0
+    TDGL_Polycrystal.next_step!(f_c2f, f_c2f.ramp_method, TDGL_Polycrystal.system(f_c2f).p)
+    @test f_c2f.j ≈ 1e-3 * 1.025^2
+    f_c2f.E_field = 20.0
+    f_c2f.curholdsteps = 20
+    TDGL_Polycrystal.next_step!(f_c2f, f_c2f.ramp_method, TDGL_Polycrystal.system(f_c2f).p)
+    @test f_c2f.mode == JcDone()
+
+    # Coarse_To_Fine edge case: J_init >= Jc (never pins) does not reset curholdsteps
+    f_c2f_hi = TDGL_Polycrystal.new_finder(f_base, JcFinder, 10.0, 20, 1, 0.025, 1e-3, 0.1, tol, 2, "CPU", 1, "COARSE_TO_FINE")
+    f_c2f_hi.mode = JcJHold()
+    f_c2f_hi.E_field = 20.0
+    f_c2f_hi.curholdsteps = 1
+    TDGL_Polycrystal.next_step!(f_c2f_hi, f_c2f_hi.ramp_method, TDGL_Polycrystal.system(f_c2f_hi).p)
+    @test f_c2f_hi.ramp_method.mode.stage == 2
+    @test f_c2f_hi.curholdsteps == 1
+    @test f_c2f_hi.j ≈ 1e-3
+    f_c2f_hi.curholdsteps = 2
+    TDGL_Polycrystal.next_step!(f_c2f_hi, f_c2f_hi.ramp_method, TDGL_Polycrystal.system(f_c2f_hi).p)
+    @test f_c2f_hi.ramp_method.mode.stage == 3
+    @test f_c2f_hi.curholdsteps == 2
+    f_c2f_hi.curholdsteps = 20
+    TDGL_Polycrystal.next_step!(f_c2f_hi, f_c2f_hi.ramp_method, TDGL_Polycrystal.system(f_c2f_hi).p)
+    @test f_c2f_hi.mode == JcDone()
+    @test f_c2f_hi.j ≈ 1e-3
+
+    # Coarse_To_Fine with large jrelstep falls back to 1 or 0 coarse stages
+    @test length(TDGL_Polycrystal.Coarse_To_Fine(0.3, 1e-4).coarse_relsteps) == 1
+    @test isempty(TDGL_Polycrystal.Coarse_To_Fine(0.5, 1e-4).coarse_relsteps)
+
+    # 6. Full find_jc run with checkpointing & verbose output
     mktempdir() do tmpdir
         f_run = TDGL_Polycrystal.new_finder(f_base, JcFinder, -1.0, 1, 1, 0.1, 1e-3, 0.1, tol, 2, "CPU", 1, "EXP_INCREASE")
         data_file = joinpath(tmpdir, "run_data.h5")

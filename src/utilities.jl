@@ -117,6 +117,9 @@ function save_state(finder::Finder, state_group, current, B)
         haskey(HDF5.attributes(state_group), key) && delete!(attrs(state_group), key)
         HDF5.attributes(state_group)[key] = val
     end
+    if hasproperty(finder, :ramp_method)
+        save_mode_state!(finder.ramp_method.mode, state_group)
+    end
 end
 
 "finder modes that can be restored from a checkpoint, keyed by `string(mode)`"
@@ -136,6 +139,7 @@ function load_state!(finder::Finder, state_group)
             error("State group does not contain $lbl")
         end
     end
+    MulTDGL.reconfigure!(system(finder), s)
 
     if haskey(HDF5.attributes(state_group), "Current")
         finder.j = HDF5.read_attribute(state_group, "Current")
@@ -168,6 +172,9 @@ function load_state!(finder::Finder, state_group)
     end
     if haskey(state_attrs, "Electric Field") && hasproperty(finder, :E_field)
         finder.E_field = HDF5.read_attribute(state_group, "Electric Field")
+    end
+    if hasproperty(finder, :ramp_method)
+        load_mode_state!(finder.ramp_method.mode, state_group)
     end
 end
 

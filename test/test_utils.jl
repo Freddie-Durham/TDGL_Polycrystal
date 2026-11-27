@@ -115,6 +115,57 @@ end
         HDF5.h5open(chk_file, "r") do fid
             @test_throws ErrorException TDGL_Polycrystal.load_state!(f_restored, fid["save_state"])
         end
+
+        # Coarse_To_Fine checkpointing: saves & restores stage, last_good_j, and host rollback snapshot
+        f_c2f = TDGL_Polycrystal.new_finder(f_io, JcFinder, Ecrit, 20, 1, 0.025, 1e-4, 0.25, tol, 2, "CPU", 1, "COARSE_TO_FINE")
+        f_c2f.mode = JcJHold()
+        f_c2f.E_field = 0.0
+        TDGL_Polycrystal.next_step!(f_c2f, f_c2f.ramp_method, TDGL_Polycrystal.system(f_c2f).p)
+        @test f_c2f.ramp_method.mode.snapshot.valid
+        c2f_chk = path * "c2f_chk.h5"
+        TDGL_Polycrystal.write_checkpoint(f_c2f, c2f_chk, 10)
+        HDF5.h5open(c2f_chk, "r") do fid
+            @test haskey(fid["save_state"], "rollback")
+            @test HDF5.read_attribute(fid["save_state"], "Ramp stage") == 1
+        end
+
+        f_c2f_res = TDGL_Polycrystal.new_finder(f_io, JcFinder, Ecrit, 20, 1, 0.025, 1e-4, 0.25, tol, 2, "CPU", 2, "COARSE_TO_FINE")
+        HDF5.h5open(c2f_chk, "r") do fid
+            TDGL_Polycrystal.load_state!(f_c2f_res, fid["save_state"])
+        end
+        @test f_c2f_res.ramp_method.mode.stage == 1
+        @test f_c2f_res.ramp_method.mode.last_good_j ≈ 1e-4
+        @test f_c2f_res.ramp_method.mode.snapshot.valid
+        @test f_c2f_res.ramp_method.mode.snapshot.ψ == f_c2f.ramp_method.mode.snapshot.ψ
+        @test f_c2f_res.ramp_method.mode.snapshot.a == f_c2f.ramp_method.mode.snapshot.a
+        @test f_c2f_res.ramp_method.mode.snapshot.φ == f_c2f.ramp_method.mode.snapshot.φ
+
+        # Float64 -> Float32 conversion of rollback snapshot on load_state!
+        f_c2f_s32, _, _, _, _, _ = simulation_setup(
+            1, jj, 1.0, GL, init_σ, norm_res, norm_mass, Ecrit, 0.025,
+            20, 1, 8, 16, false, alphaN, betaN, 1.0, 1.0,
+            JcFinder, 2, tol, "CPU", 2, 1e-4, 0.25, "COARSE_TO_FINE";
+            storage_type=Float32)
+        HDF5.h5open(c2f_chk, "r") do fid
+            TDGL_Polycrystal.load_state!(f_c2f_s32, fid["save_state"])
+        end
+        @test f_c2f_s32.ramp_method.mode.snapshot.valid
+        @test eltype(f_c2f_s32.ramp_method.mode.snapshot.ψ) == ComplexF32
+        @test eltype(f_c2f_s32.ramp_method.mode.snapshot.a) == Float32
+
+        # Once snapshot is cleared (final stage), checkpoint drops the rollback group
+        TDGL_Polycrystal.clear_snapshot!(f_c2f.ramp_method.mode.snapshot)
+        f_c2f.ramp_method.mode.stage = 3
+        TDGL_Polycrystal.write_checkpoint(f_c2f, c2f_chk, 20)
+        HDF5.h5open(c2f_chk, "r") do fid
+            @test !haskey(fid["save_state"], "rollback")
+            @test HDF5.read_attribute(fid["save_state"], "Ramp stage") == 3
+        end
+        HDF5.h5open(c2f_chk, "r") do fid
+            TDGL_Polycrystal.load_state!(f_c2f_res, fid["save_state"])
+        end
+        @test f_c2f_res.ramp_method.mode.stage == 3
+        @test !f_c2f_res.ramp_method.mode.snapshot.valid
     end
 end
 
