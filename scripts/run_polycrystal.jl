@@ -40,7 +40,7 @@ function run_simulation(device, B, folder, init_time;
     if dims < 3
         finder, metadata, start_α, start_β, start_m⁻¹, start_σ = simulation_setup(
         pixels_per_xi, pattern, tstep, GL, conductivity, norm_resist, norm_mass, Ecrit, Jramp,
-        holdtime, init_hold, xmin, ymin, yperiodic,alphaN, betaN, init_alpha, init_beta, FindType,
+        holdtime, init_hold, xmin, ymin, yperiodic, alphaN, betaN, init_alpha, init_beta, FindType,
         levelcount, tol, backend, rng_seed, J_initial, B, ramp_mode;
         precision=precision, cycle=cycle, presmooth=presmooth, postsmooth=postsmooth)
     else

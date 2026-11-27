@@ -158,22 +158,22 @@ function get_3D_mesh(type, pixels, xdim, ydim, zdim, yperiodic=true, zperiodic=t
 end
 
 "Setup material using Crystal2D according to Carty(2008)"
-function get_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern, norm_resist, norm_mass, alphaN, betaN, m::RectMesh{N,R}, backend) where {N,R}
+function get_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern, norm_resist, norm_mass, alphaN, betaN, m::RectMesh{N,R}, backend; mat_type::Type{RM}=R) where {N,R,RM<:AbstractFloat}
     #relative weights of nodes based on whether inside or outside grain boundaries
     weights = apply_pattern(pattern, pixels, elemextent(m, ()))
 
     #apply pattern to normalised values
-    start_α = map(w -> R(linear_interp(init_α, alphaN, w)), weights)
-    start_β = map(w -> R(linear_interp(init_β, betaN, w)), weights)
+    start_α = map(w -> RM(linear_interp(init_α, alphaN, w)), weights)
+    start_β = map(w -> RM(linear_interp(init_β, betaN, w)), weights)
 
     #need two lots of conductivity for x and y 
-    start_σX = map(w -> R(linear_interp(init_σ, 1/norm_resist, w)), interp_edgesX(weights, m.periodic[1]))
-    start_σY = map(w -> R(linear_interp(init_σ, 1/norm_resist, w)), interp_edgesY(weights, m.periodic[2]))
+    start_σX = map(w -> RM(linear_interp(init_σ, 1/norm_resist, w)), interp_edgesX(weights, m.periodic[1]))
+    start_σY = map(w -> RM(linear_interp(init_σ, 1/norm_resist, w)), interp_edgesY(weights, m.periodic[2]))
 
     #same goes for reciprocal mass
     inv_mass = 1/norm_mass
-    start_m⁻¹X = map(w -> R(linear_interp(init_m⁻¹, inv_mass, w)), interp_edgesX(weights, m.periodic[1]))
-    start_m⁻¹Y = map(w -> R(linear_interp(init_m⁻¹, inv_mass, w)), interp_edgesY(weights, m.periodic[2]))
+    start_m⁻¹X = map(w -> RM(linear_interp(init_m⁻¹, inv_mass, w)), interp_edgesX(weights, m.periodic[1]))
+    start_m⁻¹Y = map(w -> RM(linear_interp(init_m⁻¹, inv_mass, w)), interp_edgesY(weights, m.periodic[2]))
 
     α = RectPrimalForm0Data(m, adapt(backend, reshape(start_α, :)))
     β = RectPrimalForm0Data(m, adapt(backend, reshape(start_β, :)))
@@ -184,29 +184,29 @@ function get_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern, n
 end
 
 "Setup material using Voronoi according to Blair(2022)"
-function get_3D_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern, norm_resist, norm_mass, anisotropy, alphaN, betaN, m::RectMesh{N,R}, backend) where {N,R}
+function get_3D_material(init_α, init_β, init_m⁻¹, init_σ, pixels, pattern, norm_resist, norm_mass, anisotropy, alphaN, betaN, m::RectMesh{N,R}, backend; mat_type::Type{RM}=R) where {N,R,RM<:AbstractFloat}
     #relative weights of nodes based on whether inside or outside grain boundaries
     weights = apply_3D_pattern(pattern, pixels, elemextent(m, ()))
 
     #apply pattern to normalised α value
-    start_α = map(w -> R(linear_interp(init_α, alphaN, w)), weights)
+    start_α = map(w -> RM(linear_interp(init_α, alphaN, w)), weights)
     α = RectPrimalForm0Data(m, adapt(backend, reshape(start_α, :)))
 
-    start_β = map(w -> R(linear_interp(init_β, betaN, w)), weights)
+    start_β = map(w -> RM(linear_interp(init_β, betaN, w)), weights)
     β = RectPrimalForm0Data(m, adapt(backend, reshape(start_β, :)))
 
     weights_x, weights_y, weights_z = interpolate_edges(weights, m.periodic)
 
     σ = RectPrimalForm1Data(m, adapt(backend, vcat(
-        reshape(map(w -> R(linear_interp(init_σ, 1/norm_resist, w)), weights_x), :),
-        reshape(map(w -> R(linear_interp(init_σ, 1/norm_resist, w)), weights_y), :),
-        reshape(map(w -> R(linear_interp(init_σ, 1/norm_resist, w)), weights_z), :)
+        reshape(map(w -> RM(linear_interp(init_σ, 1/norm_resist, w)), weights_x), :),
+        reshape(map(w -> RM(linear_interp(init_σ, 1/norm_resist, w)), weights_y), :),
+        reshape(map(w -> RM(linear_interp(init_σ, 1/norm_resist, w)), weights_z), :)
     )))
 
     m⁻¹ = RectPrimalForm1Data(m, adapt(backend, vcat(
-        reshape(map(w -> R(linear_interp(init_m⁻¹, 1/norm_mass, w)), weights_x), :),
-        reshape(map(w -> R(linear_interp(init_m⁻¹, 1/norm_mass, w)), weights_y), :),
-        reshape(map(w -> R(linear_interp(init_m⁻¹ / (anisotropy ^ 2), 1/norm_mass, w)), weights_z), :)
+        reshape(map(w -> RM(linear_interp(init_m⁻¹, 1/norm_mass, w)), weights_x), :),
+        reshape(map(w -> RM(linear_interp(init_m⁻¹, 1/norm_mass, w)), weights_y), :),
+        reshape(map(w -> RM(linear_interp(init_m⁻¹ / (anisotropy ^ 2), 1/norm_mass, w)), weights_z), :)
     )))
 
     return MulTDGL.Material(α, β, m⁻¹, σ), weights
@@ -217,7 +217,6 @@ function _free_unaliased_state!(state::MulTDGL.State, solver::ImplicitLondonMult
     kept_state = MulTDGL.state(solver)
     kept = (
         data(solver.state_u[1].ψ), data(solver.state_u[1].a), data(solver.state_u[1].φ),
-        data(solver.state_v[1].ψ), data(solver.state_v[1].a), data(solver.state_v[1].φ),
         data(kept_state.ψ), data(kept_state.a), data(kept_state.φ),
     )
     for arr in (data(state.ψ), data(state.a), data(state.φ))
@@ -244,8 +243,10 @@ function simulation_setup(vortex_radius, pattern, tstep, GL, init_σ, norm_resis
     n2 = elemcount(mesh, Val(2)) # number of faces
 
     init_m⁻¹ = 1.0
+    mat_type = prec === :fp32 ? Float32 : storage_type
     material, start_α, start_β, start_m⁻¹X, start_σY = get_material(
-        init_alpha, init_beta, init_m⁻¹, init_σ, vortex_radius, pattern, norm_resist, norm_mass, alphaN, betaN, mesh, backend)
+        init_alpha, init_beta, init_m⁻¹, init_σ, vortex_radius, pattern, norm_resist, norm_mass, alphaN, betaN, mesh, backend;
+        mat_type=mat_type)
     
     system = jc_system(n1, n2, mesh, params, material, backend, B_init)
     state = get_state(n0, n1, mesh, backend, rng_seed)
@@ -288,9 +289,11 @@ function simulation_setup_3D(vortex_radius, pattern, tstep, GL, init_σ, norm_re
     n2 = elemcount(mesh, Val(2)) # number of faces
 
     init_m⁻¹ = 1.0
+    mat_type = prec === :fp32 ? Float32 : storage_type
     material, weights = get_3D_material(
     init_alpha, init_beta, init_m⁻¹, init_σ, vortex_radius, pattern,
-    norm_resist, norm_mass, anisotropy, alphaN, betaN, mesh, backend)
+    norm_resist, norm_mass, anisotropy, alphaN, betaN, mesh, backend;
+    mat_type=mat_type)
 
     system = jc_system(n1, n2, mesh, params, material, backend, B_init)
     state = get_state(n0, n1, mesh, backend, rng_seed)

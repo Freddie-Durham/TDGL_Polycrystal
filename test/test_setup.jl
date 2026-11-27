@@ -164,6 +164,8 @@ end
             precision="fp32", cycle="w", presmooth=1, postsmooth=3)
     end
     @test !isnothing(f_3d_fp32.solver.fp64)
+    @test TDGL_Polycrystal.system(f_3d_fp32).mat === f_3d_fp32.solver.sys[1].mat
+    @test length(f_3d_fp32.solver.state_v) == 1
     @test eltype(data(f_3d_fp32.solver.state_u[1].a)) == Float32
     @test eltype(data(f_3d_fp32.solver.state_u[1].ψ)) == ComplexF32
     @test f_3d_fp32.solver.cycle_repeats == 2
